@@ -42,6 +42,57 @@ type MonthGroup = {
   entries: PlanEntry[];
 };
 
+const MONTHS_PT = [
+  "jan",
+  "fev",
+  "mar",
+  "abr",
+  "mai",
+  "jun",
+  "jul",
+  "ago",
+  "set",
+  "out",
+  "nov",
+  "dez",
+];
+
+// Returns the plan entry for today's day/month. The plan has no fixed calendar
+// year and most dates appear in both "1º Ano" and "2º Ano", so among the
+// matching entries we pick the one closest to where the group is reading
+// (the furthest day with any check). With no progress, the earliest one wins.
+// If today's date is not in the plan (e.g. 29/fev), the next date that is wins.
+// Returns null once the plan is over: the group is already in "2º Ano" and
+// today's date only leads back to "1º Ano" (e.g. December after 30/nov).
+function getTodayEntry(progress: ProgressState): PlanEntry | null {
+  let anchor = 0;
+  planData.forEach((e, i) => {
+    const p = progress[`${e.date}-${e.year}`];
+    if (p && (p.blue || p.pink || p.green || p.yellow)) anchor = i;
+  });
+
+  const day = new Date();
+  for (let tries = 0; tries < 366; tries++) {
+    const date = `${String(day.getDate()).padStart(2, "0")}/${MONTHS_PT[day.getMonth()]}`;
+    let best = -1;
+    planData.forEach((e, i) => {
+      if (
+        e.date === date &&
+        (best === -1 || Math.abs(i - anchor) < Math.abs(best - anchor))
+      ) {
+        best = i;
+      }
+    });
+    if (best !== -1) {
+      const entry = planData[best];
+      if (entry.year < planData[anchor].year) return null;
+      return entry;
+    }
+    day.setDate(day.getDate() + 1);
+  }
+  return null;
+}
+
 export default function Home() {
   const [progress, setProgress] = useState<ProgressState>({});
   const [loadingData, setLoadingData] = useState(true);
@@ -131,32 +182,10 @@ export default function Home() {
     return () => unsubscribe();
   }, []);
 
-  // Auto-expand the current month based on progress
+  // On first load, open and scroll to today's reading
   useEffect(() => {
     if (loadingData || initialScrollDone) return;
-
-    let foundUncompleted = false;
-    for (const entry of planData) {
-      const key = `${entry.date}-${entry.year}`;
-      const p = progress[key] || {};
-
-      if (!p.blue || !p.pink || !p.green || !p.yellow) {
-        const month = entry.date.split("/")[1];
-        const yearMonthKey = `${entry.year}-${month}`;
-
-        setActiveYear(entry.year);
-        setExpandedMonths((prev) => ({ ...prev, [yearMonthKey]: true }));
-        foundUncompleted = true;
-        break;
-      }
-    }
-
-    // If everything is completed or no progress yet, just expand the first month of year 1
-    if (!foundUncompleted) {
-      const firstMonth = planData[0].date.split("/")[1];
-      setExpandedMonths({ [`1-${firstMonth}`]: true });
-    }
-
+    scrollToEntry(getTodayEntry(progress));
     setInitialScrollDone(true);
   }, [loadingData, progress, initialScrollDone]);
 
@@ -216,37 +245,38 @@ export default function Home() {
     }));
   };
 
-  const jumpToCurrent = () => {
-    for (const entry of planData) {
-      const key = `${entry.date}-${entry.year}`;
-      const p = progress[key] || {};
+  const scrollToEntry = (entry: PlanEntry | null) => {
+    if (!entry) return; // plan finished: stay where we are
+    const key = `${entry.date}-${entry.year}`;
+    const month = entry.date.split("/")[1];
+    const yearMonthKey = `${entry.year}-${month}`;
 
-      if (!p.blue || !p.pink || !p.green || !p.yellow) {
-        const month = entry.date.split("/")[1];
-        const yearMonthKey = `${entry.year}-${month}`;
+    setActiveYear(entry.year);
+    setExpandedMonths((prev) => ({ ...prev, [yearMonthKey]: true }));
 
-        setActiveYear(entry.year);
-        setExpandedMonths((prev) => ({ ...prev, [yearMonthKey]: true }));
+    // Small delay to allow DOM to render the expanded accordion
+    setTimeout(() => {
+      // Fall back to the month card if the day is hidden (e.g. "hide completed")
+      const element =
+        document.getElementById(`day-${key}`) ||
+        document.getElementById(`month-${yearMonthKey}`);
+      if (element) {
+        // Calculate offset to account for sticky header
+        const headerOffset = 220;
+        const elementPosition = element.getBoundingClientRect().top;
+        const offsetPosition =
+          elementPosition + window.pageYOffset - headerOffset;
 
-        // Small delay to allow DOM to render the expanded accordion
-        setTimeout(() => {
-          const element = document.getElementById(`day-${key}`);
-          if (element) {
-            // Calculate offset to account for sticky header
-            const headerOffset = 220;
-            const elementPosition = element.getBoundingClientRect().top;
-            const offsetPosition =
-              elementPosition + window.pageYOffset - headerOffset;
-
-            window.scrollTo({
-              top: offsetPosition,
-              behavior: "smooth",
-            });
-          }
-        }, 100);
-        break;
+        window.scrollTo({
+          top: offsetPosition,
+          behavior: "smooth",
+        });
       }
-    }
+    }, 100);
+  };
+
+  const jumpToCurrent = () => {
+    scrollToEntry(getTodayEntry(progress));
   };
 
   const totalDays = planData.length;
@@ -438,6 +468,7 @@ export default function Home() {
                 return (
                   <div
                     key={yearMonthKey}
+                    id={`month-${yearMonthKey}`}
                     className="bg-white rounded-2xl shadow-sm border border-neutral-200 overflow-hidden"
                   >
                     {/* Month Header (Accordion Toggle) */}
