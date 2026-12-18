@@ -24,6 +24,8 @@ import {
   AlertCircle,
   RefreshCw,
   Layers,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 
 type LecturePart = {
@@ -78,11 +80,128 @@ function formatMinutesLabel(totalSeconds: number): string {
   return `${Math.round(totalSeconds / 60)} min`;
 }
 
+function CategoryCarouselRow({
+  title,
+  count,
+  children,
+}: {
+  title: string;
+  count: number;
+  children: React.ReactNode;
+}) {
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+
+  const updateScrollState = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    setCanScrollLeft(el.scrollLeft > 4);
+    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+  }, []);
+
+  useEffect(() => {
+    updateScrollState();
+    const timer = setTimeout(updateScrollState, 50);
+    window.addEventListener("resize", updateScrollState);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("resize", updateScrollState);
+    };
+  }, [updateScrollState, count]);
+
+  const scrollByAmount = (dir: -1 | 1) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const step = Math.max(220, Math.round(el.clientWidth * 0.75));
+    el.scrollBy({ left: dir * step, behavior: "smooth" });
+  };
+
+  return (
+    <section className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-sm sm:text-base font-bold text-neutral-800 flex items-center gap-2 tracking-tight">
+          <span>{title}</span>
+          <span className="text-[11px] font-semibold text-neutral-500 bg-neutral-200/70 px-2 py-0.5 rounded-full">
+            {count}
+          </span>
+        </h2>
+
+        {(canScrollLeft || canScrollRight) && (
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => scrollByAmount(-1)}
+              disabled={!canScrollLeft}
+              aria-label={`Anterior em ${title}`}
+              className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full border flex items-center justify-center transition-colors ${
+                canScrollLeft
+                  ? "bg-white border-neutral-200 text-neutral-800 hover:bg-neutral-100 shadow-xs cursor-pointer"
+                  : "bg-neutral-100 border-neutral-200/60 text-neutral-300 cursor-default"
+              }`}
+            >
+              <ChevronLeft size={16} />
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollByAmount(1)}
+              disabled={!canScrollRight}
+              aria-label={`Próximo em ${title}`}
+              className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full border flex items-center justify-center transition-colors ${
+                canScrollRight
+                  ? "bg-white border-neutral-200 text-neutral-800 hover:bg-neutral-100 shadow-xs cursor-pointer"
+                  : "bg-neutral-100 border-neutral-200/60 text-neutral-300 cursor-default"
+              }`}
+            >
+              <ChevronRight size={16} />
+            </button>
+          </div>
+        )}
+      </div>
+
+      <div className="relative -mx-4 sm:mx-0">
+        {canScrollLeft && (
+          <div className="hidden sm:flex absolute left-0 top-0 bottom-2 z-10 items-center pl-1 pr-4 bg-gradient-to-r from-neutral-50/95 via-neutral-50/60 to-transparent pointer-events-none">
+            <button
+              type="button"
+              onClick={() => scrollByAmount(-1)}
+              aria-label={`Rolar ${title} para a esquerda`}
+              className="pointer-events-auto w-9 h-9 rounded-full bg-white/95 border border-neutral-200 shadow-md flex items-center justify-center text-neutral-800 hover:bg-white cursor-pointer"
+            >
+              <ChevronLeft size={18} />
+            </button>
+          </div>
+        )}
+
+        <div
+          ref={scrollRef}
+          onScroll={updateScrollState}
+          className="flex items-stretch gap-3 sm:gap-4 overflow-x-auto snap-x snap-mandatory scroll-pl-4 sm:scroll-pl-0 px-4 sm:px-0 pb-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          {children}
+        </div>
+
+        {canScrollRight && (
+          <div className="hidden sm:flex absolute right-0 top-0 bottom-2 z-10 items-center pr-1 pl-4 bg-gradient-to-l from-neutral-50/95 via-neutral-50/60 to-transparent pointer-events-none">
+            <button
+              type="button"
+              onClick={() => scrollByAmount(1)}
+              aria-label={`Rolar ${title} para a direita`}
+              className="pointer-events-auto w-9 h-9 rounded-full bg-white/95 border border-neutral-200 shadow-md flex items-center justify-center text-neutral-800 hover:bg-white cursor-pointer"
+            >
+              <ChevronRight size={18} />
+            </button>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
 export default function PalestrasPage() {
   const seriesList = palestrasData as LectureSeries[];
 
   const [selectedUser, setSelectedUser] = useState<UserId>("blue");
-  const [selectedCategory, setSelectedCategory] = useState<string>("Todas");
   const [selectedPartBySeries, setSelectedPartBySeries] = useState<
     Record<string, string>
   >({});
@@ -102,7 +221,6 @@ export default function PalestrasPage() {
   // Refs for async audio metadata / throttling
   const pendingSeekRef = useRef<number | null>(null);
   const shouldAutoPlayRef = useRef<boolean>(false);
-  const lastSavedAtRef = useRef<number>(0);
 
   const currentUserObj =
     APP_USERS.find((u) => u.id === selectedUser) || APP_USERS[0];
@@ -125,15 +243,18 @@ export default function PalestrasPage() {
     return map;
   }, [seriesList]);
 
-  const categories = useMemo(() => {
-    const unique = Array.from(new Set(seriesList.map((s) => s.category)));
-    return ["Todas", ...unique];
+  const categorizedSeries = useMemo(() => {
+    const groups: { category: string; items: LectureSeries[] }[] = [];
+    for (const s of seriesList) {
+      let group = groups.find((g) => g.category === s.category);
+      if (!group) {
+        group = { category: s.category, items: [] };
+        groups.push(group);
+      }
+      group.items.push(s);
+    }
+    return groups;
   }, [seriesList]);
-
-  const filteredSeries = useMemo(() => {
-    if (selectedCategory === "Todas") return seriesList;
-    return seriesList.filter((s) => s.category === selectedCategory);
-  }, [seriesList, selectedCategory]);
 
   const totalPartsCount = useMemo(
     () => seriesList.reduce((acc, s) => acc + s.parts.length, 0),
@@ -479,12 +600,6 @@ export default function PalestrasPage() {
     const dur = audio.duration || liveDuration;
     setLiveTime(current);
     if (dur > 0 && dur !== liveDuration) setLiveDuration(dur);
-
-    const now = Date.now();
-    if (now - lastSavedAtRef.current >= 5000) {
-      lastSavedAtRef.current = now;
-      persistProgress(selectedUser, activePartId, current, dur);
-    }
   };
 
   const handleSeek = (newTime: number) => {
@@ -634,368 +749,331 @@ export default function PalestrasPage() {
         </div>
       </header>
 
-      {/* Main Content */}
-      <main className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 mt-4">
-        {/* Horizontal Scrollable Category Pills (Mobile-First) */}
-        <div className="flex items-center gap-2 overflow-x-auto pb-2 mb-4 -mx-4 px-4 sm:mx-0 sm:px-0">
-          {categories.map((cat) => {
-            const isSelected = selectedCategory === cat;
-            const count =
-              cat === "Todas"
-                ? seriesList.length
-                : seriesList.filter((s) => s.category === cat).length;
-
-            return (
-              <button
-                key={cat}
-                onClick={() => setSelectedCategory(cat)}
-                className={`shrink-0 px-3.5 py-2 rounded-full text-xs sm:text-sm font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${
-                  isSelected
-                    ? "bg-neutral-900 text-white shadow-xs"
-                    : "bg-white text-neutral-600 border border-neutral-200 hover:bg-neutral-100"
-                }`}
-              >
-                <span>{cat}</span>
-                <span
-                  className={`text-[11px] px-1.5 py-0.2 rounded-full ${
-                    isSelected
-                      ? "bg-white/20 text-white"
-                      : "bg-neutral-100 text-neutral-500"
-                  }`}
-                >
-                  {count}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-
+      {/* Main Content: Netflix-style Carousels (Mobile-Tuned) */}
+      <main className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 mt-4">
         {!hydrated ? (
           <div className="py-12 text-center text-sm text-neutral-500">
             Carregando palestras...
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5 items-start">
-            {filteredSeries.map((series) => {
-              const isMultiPart = series.parts.length > 1;
-              const completedInSeries = series.parts.filter(
-                (p) => userProgress[p.id]?.completed,
-              ).length;
-              const isSeriesCompleted =
-                completedInSeries === series.parts.length;
-              const hasActivePartInSeries = series.parts.some(
-                (p) => p.id === activePartId,
-              );
+          <div className="space-y-5 sm:space-y-7">
+            {categorizedSeries.map(({ category, items }) => (
+              <CategoryCarouselRow
+                key={category}
+                title={category}
+                count={items.length}
+              >
+                {items.map((series) => {
+                  const isMultiPart = series.parts.length > 1;
+                  const completedInSeries = series.parts.filter(
+                    (p) => userProgress[p.id]?.completed,
+                  ).length;
+                  const isSeriesCompleted =
+                    completedInSeries === series.parts.length;
+                  const hasActivePartInSeries = series.parts.some(
+                    (p) => p.id === activePartId,
+                  );
 
-              // Pick selected part: active part -> user combo selection -> first incomplete part -> first part
-              const activePartInSeries = series.parts.find(
-                (p) => p.id === activePartId,
-              );
-              const explicitSelectedId = selectedPartBySeries[series.id];
-              const selectedPart =
-                activePartInSeries ||
-                series.parts.find((p) => p.id === explicitSelectedId) ||
-                series.parts.find((p) => !userProgress[p.id]?.completed) ||
-                series.parts[0];
+                  const activePartInSeries = series.parts.find(
+                    (p) => p.id === activePartId,
+                  );
+                  const explicitSelectedId = selectedPartBySeries[series.id];
+                  const selectedPart =
+                    activePartInSeries ||
+                    series.parts.find((p) => p.id === explicitSelectedId) ||
+                    series.parts.find((p) => !userProgress[p.id]?.completed) ||
+                    series.parts[0];
 
-              const selectedSaved = userProgress[selectedPart.id];
-              const selectedIsCurrent = activePartId === selectedPart.id;
-              const selectedTime = selectedIsCurrent
-                ? liveTime
-                : selectedSaved?.currentTime || 0;
-              const selectedDuration = selectedIsCurrent
-                ? liveDuration ||
-                  selectedSaved?.duration ||
-                  selectedPart.durationSeconds ||
-                  0
-                : selectedSaved?.duration || selectedPart.durationSeconds || 0;
-              const selectedCompleted = selectedSaved?.completed || false;
-              const selectedPct =
-                selectedDuration > 0
-                  ? Math.min(100, (selectedTime / selectedDuration) * 100)
-                  : selectedCompleted
-                    ? 100
-                    : 0;
+                  const selectedSaved = userProgress[selectedPart.id];
+                  const selectedIsCurrent = activePartId === selectedPart.id;
+                  const selectedSavedTime = selectedSaved?.currentTime || 0;
+                  const selectedDuration =
+                    selectedSaved?.duration ||
+                    selectedPart.durationSeconds ||
+                    0;
+                  const selectedCompleted = selectedSaved?.completed || false;
 
-              // Series overall progress percentage
-              const seriesPct =
-                series.parts.reduce((acc, part) => {
-                  const isCurr = activePartId === part.id;
-                  const saved = userProgress[part.id];
-                  if (saved?.completed) return acc + 100;
-                  const t = isCurr ? liveTime : saved?.currentTime || 0;
-                  const d = isCurr
-                    ? liveDuration || saved?.duration || 0
-                    : saved?.duration || 0;
-                  if (d > 0) return acc + Math.min(100, (t / d) * 100);
-                  return acc;
-                }, 0) / series.parts.length;
+                  const seriesPct =
+                    series.parts.reduce((acc, part) => {
+                      const isCurr = activePartId === part.id;
+                      const saved = userProgress[part.id];
+                      if (saved?.completed) return acc + 100;
+                      const t = isCurr ? liveTime : saved?.currentTime || 0;
+                      const d = isCurr
+                        ? liveDuration || saved?.duration || 0
+                        : saved?.duration || 0;
+                      if (d > 0) return acc + Math.min(100, (t / d) * 100);
+                      return acc;
+                    }, 0) / series.parts.length;
 
-              const hasImageError = brokenImages[series.id];
+                  const hasImageError = brokenImages[series.id];
 
-              return (
-                <article
-                  key={series.id}
-                  className={`bg-white rounded-2xl shadow-sm border overflow-hidden flex flex-col transition-all ${
-                    hasActivePartInSeries
-                      ? "border-neutral-400 ring-1 ring-neutral-300"
-                      : "border-neutral-200"
-                  }`}
-                >
-                  {/* Cover Photo */}
-                  <div className="relative aspect-video w-full bg-neutral-100 overflow-hidden">
-                    {series.imageUrl && !hasImageError ? (
-                      <Image
-                        src={series.imageUrl}
-                        alt={series.title}
-                        fill
-                        unoptimized
-                        className="object-cover"
-                        onError={() =>
-                          setBrokenImages((prev) => ({
-                            ...prev,
-                            [series.id]: true,
-                          }))
-                        }
-                      />
-                    ) : (
-                      <div className="w-full h-full bg-gradient-to-br from-neutral-800 via-neutral-700 to-neutral-900 flex flex-col items-center justify-center text-neutral-300 gap-2 p-4">
-                        <Headphones size={34} className="opacity-80" />
-                        <span className="text-xs font-medium opacity-75 text-center">
-                          {series.title}
-                        </span>
-                      </div>
-                    )}
-
-                    {/* Category Badge (Top-Left) */}
-                    <div className="absolute top-2.5 left-2.5">
-                      <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold bg-neutral-900/75 text-white backdrop-blur-xs shadow-xs">
-                        {series.category}
-                      </span>
-                    </div>
-
-                    {/* Completion / Parts Badge (Top-Right) */}
-                    <div className="absolute top-2.5 right-2.5">
-                      {isSeriesCompleted ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-600/95 text-white shadow-xs backdrop-blur-xs">
-                          <CheckCircle2 size={12} />
-                          Concluída
-                        </span>
-                      ) : isMultiPart ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-white/90 text-neutral-800 shadow-xs backdrop-blur-xs">
-                          <Layers size={12} />
-                          {completedInSeries}/{series.parts.length} partes
-                        </span>
-                      ) : selectedTime > 0 ? (
-                        <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold bg-neutral-900/80 text-white shadow-xs backdrop-blur-xs">
-                          {Math.round(seriesPct)}%
-                        </span>
-                      ) : null}
-                    </div>
-                  </div>
-
-                  {/* Card Body */}
-                  <div className="p-4 flex flex-col gap-3">
-                    <h2 className="text-base sm:text-lg font-bold text-neutral-800 leading-snug">
-                      {series.title}
-                    </h2>
-
-                    {/* Full-width Part Selector Combo (when multi-part) */}
-                    {isMultiPart && (
-                      <select
-                        aria-label={`Selecionar parte de ${series.title}`}
-                        value={selectedPart.id}
-                        onChange={(e) => {
-                          const newPartId = e.target.value;
-                          setSelectedPartBySeries((prev) => ({
-                            ...prev,
-                            [series.id]: newPartId,
-                          }));
-                          // If this series is currently playing another part, switch playback to the chosen part
-                          if (hasActivePartInSeries && newPartId !== activePartId) {
-                            const chosen = series.parts.find(
-                              (p) => p.id === newPartId,
-                            );
-                            if (chosen) {
-                              handlePlayPausePart(series.id, chosen);
+                  return (
+                    <article
+                      key={series.id}
+                      className={`w-[62vw] max-w-[238px] sm:w-[250px] sm:max-w-[250px] shrink-0 snap-start bg-white rounded-2xl shadow-sm border overflow-hidden flex flex-col justify-between transition-all ${
+                        hasActivePartInSeries
+                          ? "border-neutral-400 ring-1 ring-neutral-300"
+                          : "border-neutral-200"
+                      }`}
+                    >
+                      {/* Cover Photo */}
+                      <div className="relative aspect-video w-full bg-neutral-100 overflow-hidden shrink-0">
+                        {series.imageUrl && !hasImageError ? (
+                          <Image
+                            src={series.imageUrl}
+                            alt={series.title}
+                            fill
+                            unoptimized
+                            className="object-cover"
+                            onError={() =>
+                              setBrokenImages((prev) => ({
+                                ...prev,
+                                [series.id]: true,
+                              }))
                             }
-                          }
-                        }}
-                        className="w-full min-h-[42px] px-3 py-2 text-sm font-semibold rounded-xl border border-neutral-200 bg-neutral-50 text-neutral-800 focus:outline-none focus:ring-2 focus:ring-neutral-400 cursor-pointer"
-                      >
-                        {series.parts.map((part) => {
-                          const pSaved = userProgress[part.id];
-                          const pDur =
-                            pSaved?.duration || part.durationSeconds || 0;
-                          const minLabel = formatMinutesLabel(pDur);
-                          return (
-                            <option key={part.id} value={part.id}>
-                              {part.title}
-                              {minLabel ? ` (${minLabel})` : ""}
-                            </option>
-                          );
-                        })}
-                      </select>
-                    )}
-
-                    {/* Selected Part Progress & Controls */}
-                    <div className="space-y-2.5">
-                      {selectedIsCurrent && liveDuration > 0 ? (
-                        <input
-                          type="range"
-                          min={0}
-                          max={liveDuration}
-                          value={liveTime}
-                          onChange={(e) => handleSeek(Number(e.target.value))}
-                          aria-label={`Progresso de ${series.title} - ${selectedPart.title}`}
-                          className="w-full h-2 bg-neutral-200 rounded-lg appearance-none cursor-pointer accent-neutral-800"
-                        />
-                      ) : (
-                        <div className="h-1.5 w-full bg-neutral-100 rounded-full overflow-hidden">
-                          <div
-                            className={`h-full transition-all duration-300 ${
-                              selectedCompleted
-                                ? "bg-emerald-500"
-                                : currentUserObj.bgClass
-                            }`}
-                            style={{ width: `${selectedPct}%` }}
                           />
-                        </div>
-                      )}
+                        ) : (
+                          <div className="w-full h-full bg-gradient-to-br from-neutral-800 via-neutral-700 to-neutral-900 flex flex-col items-center justify-center text-neutral-300 gap-1.5 p-3">
+                            <Headphones size={28} className="opacity-80" />
+                            <span className="text-[11px] font-medium opacity-75 text-center line-clamp-2">
+                              {series.title}
+                            </span>
+                          </div>
+                        )}
 
-                      <div className="flex justify-between items-center text-xs font-medium text-neutral-500 tabular-nums">
-                        <span>{formatTime(selectedTime)}</span>
-                        <span>
-                          {selectedDuration > 0
-                            ? `${formatTime(selectedDuration)} (${formatMinutesLabel(selectedDuration)})`
-                            : "--:--"}
-                        </span>
+                        {/* Completion / Parts Badge (Top-Right) */}
+                        <div className="absolute top-2 right-2">
+                          {isSeriesCompleted ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-600/95 text-white shadow-xs backdrop-blur-xs">
+                              <CheckCircle2 size={11} />
+                              Concluída
+                            </span>
+                          ) : isMultiPart ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-white/90 text-neutral-800 shadow-xs backdrop-blur-xs">
+                              <Layers size={11} />
+                              {completedInSeries}/{series.parts.length}
+                            </span>
+                          ) : selectedSavedTime > 0 ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-neutral-900/80 text-white shadow-xs backdrop-blur-xs">
+                              {Math.round(seriesPct)}%
+                            </span>
+                          ) : null}
+                        </div>
                       </div>
 
-                      {audioErrorId === selectedPart.id && (
-                        <div className="flex items-start gap-2 text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl p-2.5">
-                          <AlertCircle
-                            size={15}
-                            className="shrink-0 mt-0.5"
-                          />
-                          <span>
-                            Áudio não encontrado:{" "}
-                            <code className="font-mono">
-                              {selectedPart.audioUrl}
-                            </code>
-                          </span>
-                        </div>
-                      )}
+                      {/* Card Body */}
+                      <div className="p-3 flex-1 flex flex-col justify-between gap-2.5">
+                        <h3 className="text-sm font-bold text-neutral-800 leading-snug line-clamp-2 min-h-[2.4rem]">
+                          {series.title}
+                        </h3>
 
-                      <div className="flex items-center gap-2">
-                        <button
-                          onClick={() =>
-                            handlePlayPausePart(series.id, selectedPart)
-                          }
-                          className={`flex-1 min-h-[44px] flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-sm font-semibold transition-all cursor-pointer ${
-                            selectedIsCurrent && isPlaying
-                              ? "bg-neutral-900 text-white hover:bg-neutral-800"
-                              : "bg-neutral-100 text-neutral-800 hover:bg-neutral-200"
-                          }`}
-                        >
-                          {selectedIsCurrent && isPlaying ? (
-                            <>
-                              <Pause size={16} />
-                              <span>Pausar</span>
-                            </>
-                          ) : (
-                            <>
-                              <Play size={16} />
-                              <span>
-                                {selectedTime > 0 && !selectedCompleted
-                                  ? "Continuar"
-                                  : "Ouvir"}
-                              </span>
-                            </>
-                          )}
-                        </button>
-
-                        {(selectedTime > 0 || selectedCompleted) &&
-                          !selectedIsCurrent && (
-                            <button
-                              onClick={() => handleResetPart(selectedPart.id)}
-                              title="Reiniciar progresso"
-                              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-neutral-100 text-neutral-500 hover:text-neutral-800 hover:bg-neutral-200 transition-colors cursor-pointer"
+                        <div className="space-y-2">
+                          {/* Full-width Part Selector Combo (when multi-part) OR single-part duration */}
+                          {isMultiPart ? (
+                            <select
+                              aria-label={`Selecionar parte de ${series.title}`}
+                              value={selectedPart.id}
+                              onChange={(e) => {
+                                const newPartId = e.target.value;
+                                setSelectedPartBySeries((prev) => ({
+                                  ...prev,
+                                  [series.id]: newPartId,
+                                }));
+                                if (
+                                  hasActivePartInSeries &&
+                                  newPartId !== activePartId
+                                ) {
+                                  const chosen = series.parts.find(
+                                    (p) => p.id === newPartId,
+                                  );
+                                  if (chosen) {
+                                    handlePlayPausePart(series.id, chosen);
+                                  }
+                                }
+                              }}
+                              className="w-full h-9 px-2.5 text-xs font-semibold rounded-lg border border-neutral-200 bg-neutral-50 text-neutral-800 focus:outline-none focus:ring-2 focus:ring-neutral-400 cursor-pointer"
                             >
-                              <RefreshCw size={16} />
-                            </button>
+                              {series.parts.map((part) => {
+                                const pSaved = userProgress[part.id];
+                                const pDur =
+                                  pSaved?.duration || part.durationSeconds || 0;
+                                const pTime = pSaved?.currentTime || 0;
+                                const minLabel = formatMinutesLabel(pDur);
+                                const remaining = Math.max(0, pDur - pTime);
+                                const remLabel = formatMinutesLabel(remaining);
+                                const extraInfo = pSaved?.completed
+                                  ? "Concluída"
+                                  : pTime > 0 && remLabel
+                                    ? `faltam ${remLabel}`
+                                    : minLabel;
+                                return (
+                                  <option key={part.id} value={part.id}>
+                                    {part.title}
+                                    {extraInfo ? ` (${extraInfo})` : ""}
+                                  </option>
+                                );
+                              })}
+                            </select>
+                          ) : (
+                            <div className="h-9 px-2.5 rounded-lg bg-neutral-50 border border-neutral-100 flex items-center text-xs font-medium text-neutral-500 tabular-nums truncate">
+                              {selectedCompleted
+                                ? `Concluída (${formatMinutesLabel(selectedDuration)})`
+                                : selectedSavedTime > 0 && selectedDuration > 0
+                                  ? `Faltam ${formatMinutesLabel(Math.max(0, selectedDuration - selectedSavedTime))} de ${formatMinutesLabel(selectedDuration)}`
+                                  : selectedDuration > 0
+                                    ? `Duração: ${formatMinutesLabel(selectedDuration)}`
+                                    : "Áudio completo"}
+                            </div>
                           )}
+
+                          {audioErrorId === selectedPart.id && (
+                            <div className="flex items-start gap-1.5 text-[11px] text-red-700 bg-red-50 border border-red-200 rounded-lg p-2">
+                              <AlertCircle
+                                size={13}
+                                className="shrink-0 mt-0.5"
+                              />
+                              <span className="truncate">
+                                Não encontrado: {selectedPart.audioUrl}
+                              </span>
+                            </div>
+                          )}
+
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              onClick={() =>
+                                handlePlayPausePart(series.id, selectedPart)
+                              }
+                              className={`flex-1 h-10 flex items-center justify-center gap-1.5 px-3 rounded-xl text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
+                                selectedIsCurrent && isPlaying
+                                  ? "bg-neutral-900 text-white hover:bg-neutral-800"
+                                  : "bg-neutral-100 text-neutral-800 hover:bg-neutral-200"
+                              }`}
+                            >
+                              {selectedIsCurrent && isPlaying ? (
+                                <>
+                                  <Pause size={15} />
+                                  <span>Pausar</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Play size={15} />
+                                  <span>
+                                    {selectedSavedTime > 0 && !selectedCompleted
+                                      ? "Continuar"
+                                      : "Ouvir"}
+                                  </span>
+                                </>
+                              )}
+                            </button>
+
+                            {(selectedSavedTime > 0 || selectedCompleted) &&
+                              !selectedIsCurrent && (
+                                <button
+                                  onClick={() =>
+                                    handleResetPart(selectedPart.id)
+                                  }
+                                  title="Reiniciar progresso"
+                                  className="h-10 w-10 flex items-center justify-center rounded-xl bg-neutral-100 text-neutral-500 hover:text-neutral-800 hover:bg-neutral-200 transition-colors cursor-pointer shrink-0"
+                                >
+                                  <RefreshCw size={15} />
+                                </button>
+                              )}
+                          </div>
+                        </div>
                       </div>
-                    </div>
-                  </div>
-                </article>
-              );
-            })}
+                    </article>
+                  );
+                })}
+              </CategoryCarouselRow>
+            ))}
           </div>
         )}
       </main>
 
-      {/* Mobile-Friendly Sticky Bottom Mini-Player */}
+      {/* Mobile-Friendly Highlighted Sticky Bottom Mini-Player */}
       {activeEntry && (
-        <div className="fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-neutral-200 shadow-lg">
-          <div className="max-w-4xl mx-auto px-4 pt-2 pb-2.5 sm:px-6 space-y-2">
-            {/* Interactive Seek Bar */}
+        <div className="fixed bottom-0 inset-x-0 z-30 bg-neutral-900 text-white border-t border-neutral-800 shadow-2xl">
+          <div className="max-w-4xl mx-auto px-4 pt-3 pb-3.5 sm:px-6 space-y-2.5">
+            {/* Interactive Colored Seek Bar */}
             {miniDuration > 0 && (
-              <input
-                type="range"
-                min={0}
-                max={miniDuration}
-                value={Math.min(liveTime, miniDuration)}
-                onChange={(e) => handleSeek(Number(e.target.value))}
-                aria-label={`Avançar ou recuar ${activeEntry.series.title}`}
-                className="w-full h-2 bg-neutral-200 rounded-lg appearance-none cursor-pointer accent-neutral-900 block"
-              />
+              <div className="relative h-6 flex items-center">
+                <div className="w-full h-2.5 bg-neutral-700 rounded-full overflow-hidden">
+                  <div
+                    className="h-full rounded-full transition-all duration-150"
+                    style={{
+                      width: `${Math.min(100, (liveTime / miniDuration) * 100)}%`,
+                      backgroundColor: currentUserObj.hexColor,
+                    }}
+                  />
+                </div>
+                <div
+                  className="w-4 h-4 rounded-full bg-white shadow-md pointer-events-none absolute -translate-x-1/2"
+                  style={{
+                    left: `${Math.min(100, (liveTime / miniDuration) * 100)}%`,
+                  }}
+                />
+                <input
+                  type="range"
+                  min={0}
+                  max={miniDuration}
+                  value={Math.min(liveTime, miniDuration)}
+                  onChange={(e) => handleSeek(Number(e.target.value))}
+                  aria-label={`Avançar ou recuar ${activeEntry.series.title}`}
+                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                />
+              </div>
             )}
 
-            <div className="flex items-center justify-between gap-2.5">
+            <div className="flex items-center justify-between gap-3">
               <div className="min-w-0 flex-1">
-                <p className="text-xs sm:text-sm font-bold text-neutral-800 truncate">
+                <p className="text-sm font-bold text-white truncate">
                   {activeEntry.series.title}
                   {activeEntry.series.parts.length > 1
                     ? ` • ${activeEntry.part.title}`
                     : ""}
                 </p>
-                <p className="text-[11px] sm:text-xs text-neutral-500 tabular-nums">
-                  {currentUserObj.name} • {formatTime(liveTime)} /{" "}
-                  {miniDuration > 0 ? formatTime(miniDuration) : "--:--"}
+                <p className="text-xs text-neutral-300 tabular-nums mt-0.5 flex items-center gap-1.5">
+                  <span
+                    className={`w-2 h-2 rounded-full inline-block shrink-0 ${currentUserObj.dotClass}`}
+                  />
+                  <span>
+                    {currentUserObj.name} • {formatTime(liveTime)} /{" "}
+                    {miniDuration > 0 ? formatTime(miniDuration) : "--:--"}
+                  </span>
                 </p>
               </div>
 
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex items-center gap-2 shrink-0">
                 <button
                   onClick={cyclePlaybackRate}
                   title="Velocidade de reprodução"
-                  className="px-2 py-2 rounded-full bg-neutral-100 text-neutral-700 hover:bg-neutral-200 text-xs font-bold cursor-pointer min-w-[38px]"
+                  className="h-11 min-w-[46px] px-2.5 rounded-full bg-neutral-800 text-neutral-100 hover:bg-neutral-700 text-sm font-bold cursor-pointer transition-colors"
                 >
                   {playbackRate}x
                 </button>
                 <button
                   onClick={() => handleSkip(-15)}
                   title="Voltar 15s"
-                  className="p-2.5 rounded-full bg-neutral-100 text-neutral-700 hover:bg-neutral-200 cursor-pointer"
+                  className="w-11 h-11 rounded-full bg-neutral-800 text-neutral-100 hover:bg-neutral-700 flex items-center justify-center cursor-pointer transition-colors"
                 >
-                  <RotateCcw size={16} />
+                  <RotateCcw size={19} />
                 </button>
                 <button
                   onClick={() =>
                     handlePlayPausePart(activeEntry.series.id, activeEntry.part)
                   }
-                  className="w-11 h-11 rounded-full bg-neutral-900 text-white flex items-center justify-center hover:bg-neutral-800 cursor-pointer shadow-sm"
+                  className="w-13 h-13 rounded-full bg-white text-neutral-900 flex items-center justify-center hover:bg-neutral-200 cursor-pointer shadow-lg transition-colors"
                   aria-label={isPlaying ? "Pausar" : "Reproduzir"}
                 >
-                  {isPlaying ? <Pause size={18} /> : <Play size={18} />}
+                  {isPlaying ? <Pause size={22} /> : <Play size={22} />}
                 </button>
                 <button
                   onClick={() => handleSkip(30)}
                   title="Avançar 30s"
-                  className="p-2.5 rounded-full bg-neutral-100 text-neutral-700 hover:bg-neutral-200 cursor-pointer"
+                  className="w-11 h-11 rounded-full bg-neutral-800 text-neutral-100 hover:bg-neutral-700 flex items-center justify-center cursor-pointer transition-colors"
                 >
-                  <RotateCw size={16} />
+                  <RotateCw size={19} />
                 </button>
               </div>
             </div>
