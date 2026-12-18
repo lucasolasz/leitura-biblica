@@ -1,20 +1,242 @@
 [
   {
-    "id": "palestra-01",
-    "title": "Palestra 1 - Exemplo",
-    "speaker": "Preletor",
-    "description": "Coloque o áudio em public/palestras/palestra-01/audio.mp3 e o banner em public/palestras/palestra-01/banner.jpg.",
-    "audioUrl": "/palestras/palestra-01/audio.mp3",
-    "imageUrl": "/palestras/palestra-01/banner.jpg",
-    "durationEstimate": "2h 00min"
+    "id": "cultura_do_reino",
+    "title": "Cultura do Reino",
+    "category": "Vida Cristã",
+    "imageUrl": "/palestras/cultura_do_reino/cultura_do_reino.png",
+    "parts": [
+      {
+        "id": "cultura_do_reino_pt_1",
+        "title": "Parte 1",
+        "audioUrl": "/palestras/cultura_do_reino/cultura_do_reino_pt_1.mp3",
+        "durationSeconds": 7083
+      },
+      {
+        "id": "cultura_do_reino_pt_2",
+        "title": "Parte 2",
+        "audioUrl": "/palestras/cultura_do_reino/cultura_do_reino_pt_2.mp3",
+        "durationSeconds": 7155
+      },
+      {
+        "id": "cultura_do_reino_pt_3",
+        "title": "Parte 3",
+        "audioUrl": "/palestras/cultura_do_reino/cultura_do_reino_pt_3.mp3",
+        "durationSeconds": 6567
+      }
+    ]
   },
   {
-    "id": "palestra-02",
-    "title": "Palestra 2 - Exemplo",
-    "speaker": "Preletor",
-    "description": "Coloque o áudio em public/palestras/palestra-02/audio.mp3 e o banner em public/palestras/palestra-02/banner.jpg.",
-    "audioUrl": "/palestras/palestra-02/audio.mp3",
-    "imageUrl": "/palestras/palestra-02/banner.jpg",
-    "durationEstimate": "1h 45min"
+    "id": "dons_espirituais",
+    "title": "Dons Espirituais",
+    "category": "Vida Cristã",
+    "imageUrl": "/palestras/dons_espirituais/dons_espirituais.png",
+    "parts": [
+      {
+        "id": "dons_espirituais_pt_1",
+        "title": "Parte 1",
+        "audioUrl": "/palestras/dons_espirituais/dons_espirituais_pt_1.mp3",
+        "durationSeconds": 4194
+      },
+      {
+        "id": "dons_espirituais_pt_2",
+        "title": "Parte 2",
+        "audioUrl": "/palestras/dons_espirituais/dons_espirituais_pt_2.mp3",
+        "durationSeconds": 5577
+      },
+      {
+        "id": "dons_espirituais_pt_3",
+        "title": "Parte 3",
+        "audioUrl": "/palestras/dons_espirituais/dons_espirituais_pt_3.mp3",
+        "durationSeconds": 2235
+      }
+    ]
+  },
+  {
+    "id": "jejum",
+    "title": "Jejum",
+    "category": "Vida Cristã",
+    "imageUrl": "/palestras/jejum/jejum.png",
+    "parts": [
+      {
+        "id": "jejum",
+        "title": "Áudio Completo",
+        "audioUrl": "/palestras/jejum/jejum.mp3",
+        "durationSeconds": 6043
+      }
+    ]
+  },
+  {
+    "id": "importancia_do_processo",
+    "title": "A Importância do Processo",
+    "category": "Vida Cristã",
+    "imageUrl": "/palestras/importancia_do_processo/importancia_do_processo.png",
+    "parts": [
+      {
+        "id": "importancia_do_processo",
+        "title": "Áudio Completo",
+        "audioUrl": "/palestras/importancia_do_processo/importancia_do_processo.mp3",
+        "durationSeconds": 5231
+      }
+    ]
+  },
+  {
+    "id": "plano_de_vida",
+    "title": "Plano de Vida",
+    "category": "Liderança & Propósito",
+    "imageUrl": "/palestras/plano_de_vida/plano_de_vida.png",
+    "parts": [
+      {
+        "id": "plano_de_vida_1_pt_1",
+        "title": "Plano de Vida 1 — Parte 1",
+        "audioUrl": "/palestras/plano_de_vida/plano_de_vida_1_pt_1.mp3",
+        "durationSeconds": 5521
+      },
+      {
+        "id": "plano_de_vida_1_pt_2",
+        "title": "Plano de Vida 1 — Parte 2",
+        "audioUrl": "/palestras/plano_de_vida/plano_de_vida_1_pt_2.mp3",
+        "durationSeconds": 5
+      },
+      {
+        "id": "plano_de_vida_2",
+        "title": "Plano de Vida 2",
+        "audioUrl": "/palestras/plano_de_vida/plano_de_vida_2.mp3",
+        "durationSeconds": 6144
+      }
+    ]
+  },
+  {
+    "id": "principio_de_lideranca",
+    "title": "Princípios de Liderança",
+    "category": "Liderança & Propósito",
+    "imageUrl": "/palestras/principio_de_lideranca/principio_de_lideranca.png",
+    "parts": [
+      {
+        "id": "principio_de_lideranca_pt_1",
+        "title": "Parte 1",
+        "audioUrl": "/palestras/principio_de_lideranca/principio_de_lideranca_pt_1.mp3",
+        "durationSeconds": 4583
+      },
+      {
+        "id": "principio_de_lideranca_pt_2",
+        "title": "Parte 2",
+        "audioUrl": "/palestras/principio_de_lideranca/principio_de_lideranca_pt_2.mp3",
+        "durationSeconds": 5260
+      }
+    ]
+  },
+  {
+    "id": "organizacao_do_tempo_pessoal",
+    "title": "Organização do Tempo Pessoal",
+    "category": "Liderança & Propósito",
+    "imageUrl": "/palestras/organizacao_do_tempo_pessoal/organizacao_do_tempo_pessoal.png",
+    "parts": [
+      {
+        "id": "organizacao_do_tempo_pessoal",
+        "title": "Áudio Completo",
+        "audioUrl": "/palestras/organizacao_do_tempo_pessoal/organizacao_do_tempo_pessoal.mp3",
+        "durationSeconds": 6702
+      }
+    ]
+  },
+  {
+    "id": "tempo_modo_lugar",
+    "title": "Tempo, Modo e Lugar",
+    "category": "Liderança & Propósito",
+    "imageUrl": "/palestras/tempo_modo_lugar/tempo_modo_lugar.png",
+    "parts": [
+      {
+        "id": "tempo_modo_lugar",
+        "title": "Áudio Completo",
+        "audioUrl": "/palestras/tempo_modo_lugar/tempo_modo_lugar.mp3",
+        "durationSeconds": 5540
+      }
+    ]
+  },
+  {
+    "id": "5_linguagens_do_amor",
+    "title": "5 Linguagens do Amor",
+    "category": "Relacionamentos & Caráter",
+    "imageUrl": "/palestras/5_linguagens_do_amor/5_linguagens_do_amor.png",
+    "parts": [
+      {
+        "id": "5_linguagens_do_amor_pt_1",
+        "title": "Parte 1",
+        "audioUrl": "/palestras/5_linguagens_do_amor/5_linguagens_do_amor_pt_1.mp3",
+        "durationSeconds": 4791
+      },
+      {
+        "id": "5_linguagens_do_amor_pt_2",
+        "title": "Parte 2",
+        "audioUrl": "/palestras/5_linguagens_do_amor/5_linguagens_do_amor_pt_2.mp3",
+        "durationSeconds": 6631
+      }
+    ]
+  },
+  {
+    "id": "temperamentos",
+    "title": "Temperamentos",
+    "category": "Relacionamentos & Caráter",
+    "imageUrl": "/palestras/temperamentos/temperamentos.png",
+    "parts": [
+      {
+        "id": "temperamentos_pt_1",
+        "title": "Parte 1",
+        "audioUrl": "/palestras/temperamentos/temperamentos_pt_1.mp3",
+        "durationSeconds": 3972
+      },
+      {
+        "id": "temperamentos_pt_2",
+        "title": "Parte 2",
+        "audioUrl": "/palestras/temperamentos/temperamentos_pt_2.mp3",
+        "durationSeconds": 4238
+      },
+      {
+        "id": "temperamentos_pt_3",
+        "title": "Parte 3",
+        "audioUrl": "/palestras/temperamentos/temperamentos_pt_3.mp3",
+        "durationSeconds": 3621
+      }
+    ]
+  },
+  {
+    "id": "defesa_fe_apologetica",
+    "title": "Defesa da Fé (Apologética)",
+    "category": "Bíblia & Apologética",
+    "imageUrl": "/palestras/defesa_fe_apologetica/defesa_fe_apologetica.png",
+    "parts": [
+      {
+        "id": "defesa_fe_apologetica_pt_1",
+        "title": "Parte 1",
+        "audioUrl": "/palestras/defesa_fe_apologetica/defesa_fe_apologetica_pt_1.mp3",
+        "durationSeconds": 2872
+      },
+      {
+        "id": "defesa_fe_apologetica_pt_2",
+        "title": "Parte 2",
+        "audioUrl": "/palestras/defesa_fe_apologetica/defesa_fe_apologetica_pt_2.mp3",
+        "durationSeconds": 5
+      },
+      {
+        "id": "defesa_fe_apologetica_pt_3",
+        "title": "Parte 3",
+        "audioUrl": "/palestras/defesa_fe_apologetica/defesa_fe_apologetica_pt_3.mp3",
+        "durationSeconds": 3146
+      }
+    ]
+  },
+  {
+    "id": "igreja_atraves_dos_tempos_estacoes",
+    "title": "A Igreja Através dos Tempos e Estações",
+    "category": "Bíblia & Apologética",
+    "imageUrl": "/palestras/igreja_atraves_dos_tempos_estacoes/igreja_atraves_dos_tempos_estacoes.png",
+    "parts": [
+      {
+        "id": "igreja_atraves_dos_tempos_estacoes",
+        "title": "Áudio Completo",
+        "audioUrl": "/palestras/igreja_atraves_dos_tempos_estacoes/igreja_atraves_dos_tempos_estacoes.mp3",
+        "durationSeconds": 5100
+      }
+    ]
   }
 ]
