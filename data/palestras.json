@@ -1,0 +1,20 @@
+[
+  {
+    "id": "palestra-01",
+    "title": "Palestra 1 - Exemplo",
+    "speaker": "Preletor",
+    "description": "Coloque o áudio em public/palestras/palestra-01/audio.mp3 e o banner em public/palestras/palestra-01/banner.jpg.",
+    "audioUrl": "/palestras/palestra-01/audio.mp3",
+    "imageUrl": "/palestras/palestra-01/banner.jpg",
+    "durationEstimate": "2h 00min"
+  },
+  {
+    "id": "palestra-02",
+    "title": "Palestra 2 - Exemplo",
+    "speaker": "Preletor",
+    "description": "Coloque o áudio em public/palestras/palestra-02/audio.mp3 e o banner em public/palestras/palestra-02/banner.jpg.",
+    "audioUrl": "/palestras/palestra-02/audio.mp3",
+    "imageUrl": "/palestras/palestra-02/banner.jpg",
+    "durationEstimate": "1h 45min"
+  }
+]

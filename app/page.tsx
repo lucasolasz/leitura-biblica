@@ -21,6 +21,7 @@ import {
   FieldPath,
 } from "firebase/firestore";
 import Image from "next/image";
+import { NavTabs } from "@/components/NavTabs";
 
 type PlanEntry = {
   date: string;
@@ -301,14 +302,15 @@ export default function Home() {
       {/* Sticky Header with Progress Bars */}
       <div className="sticky top-0 z-20 bg-white/95 backdrop-blur-sm shadow-sm border-b border-neutral-200 px-4 py-4 sm:px-6 lg:px-8">
         <div className="max-w-3xl mx-auto">
-          <div className="flex justify-between items-center mb-4">
+          <div className="flex flex-wrap justify-between items-center gap-3 mb-4">
             <h1 className="text-xl font-bold text-neutral-800 flex gap-3 items-center">
               <span>
                 <Image src="/logo.png" alt="Logo" width={32} height={32} />
               </span>
               Plano de Leitura Bíblica
             </h1>
-            <div className="flex gap-2">
+            <div className="flex items-center gap-2">
+              <NavTabs />
               <button
                 onClick={() => setHideCompleted(!hideCompleted)}
                 className={`p-2 rounded-full transition-colors ${
