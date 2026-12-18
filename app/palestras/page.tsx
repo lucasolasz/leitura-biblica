@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import Image from "next/image";
 import palestrasData from "@/data/palestras.json";
 import { APP_USERS, UserId } from "@/lib/users";
@@ -21,19 +21,24 @@ import {
   RotateCw,
   CheckCircle2,
   Headphones,
-  Volume2,
   AlertCircle,
   RefreshCw,
+  Layers,
 } from "lucide-react";
 
-type LectureItem = {
+type LecturePart = {
   id: string;
   title: string;
-  speaker?: string;
-  description?: string;
   audioUrl: string;
+  durationSeconds?: number;
+};
+
+type LectureSeries = {
+  id: string;
+  title: string;
+  category: string;
   imageUrl?: string;
-  durationEstimate?: string;
+  parts: LecturePart[];
 };
 
 type LectureProgress = {
@@ -67,16 +72,26 @@ function formatTime(totalSeconds: number): string {
   return `${mm}:${ss}`;
 }
 
+function formatMinutesLabel(totalSeconds: number): string {
+  if (!Number.isFinite(totalSeconds) || totalSeconds <= 0) return "";
+  if (totalSeconds < 60) return `${Math.round(totalSeconds)} seg`;
+  return `${Math.round(totalSeconds / 60)} min`;
+}
+
 export default function PalestrasPage() {
-  const lectures = palestrasData as LectureItem[];
+  const seriesList = palestrasData as LectureSeries[];
 
   const [selectedUser, setSelectedUser] = useState<UserId>("blue");
+  const [selectedCategory, setSelectedCategory] = useState<string>("Todas");
+  const [selectedPartBySeries, setSelectedPartBySeries] = useState<
+    Record<string, string>
+  >({});
   const [allProgress, setAllProgress] = useState<AllUsersAudioProgress>({});
   const [hydrated, setHydrated] = useState(false);
 
   // Audio player states
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const [activeLectureId, setActiveLectureId] = useState<string | null>(null);
+  const [activePartId, setActivePartId] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [liveTime, setLiveTime] = useState(0);
   const [liveDuration, setLiveDuration] = useState(0);
@@ -91,7 +106,76 @@ export default function PalestrasPage() {
 
   const currentUserObj =
     APP_USERS.find((u) => u.id === selectedUser) || APP_USERS[0];
-  const userProgress = allProgress[selectedUser] || {};
+  const userProgress = useMemo(
+    () => allProgress[selectedUser] || {},
+    [allProgress, selectedUser],
+  );
+
+  // Flatten parts lookup for active player
+  const partLookup = useMemo(() => {
+    const map = new Map<
+      string,
+      { series: LectureSeries; part: LecturePart }
+    >();
+    for (const s of seriesList) {
+      for (const p of s.parts) {
+        map.set(p.id, { series: s, part: p });
+      }
+    }
+    return map;
+  }, [seriesList]);
+
+  const categories = useMemo(() => {
+    const unique = Array.from(new Set(seriesList.map((s) => s.category)));
+    return ["Todas", ...unique];
+  }, [seriesList]);
+
+  const filteredSeries = useMemo(() => {
+    if (selectedCategory === "Todas") return seriesList;
+    return seriesList.filter((s) => s.category === selectedCategory);
+  }, [seriesList, selectedCategory]);
+
+  const totalPartsCount = useMemo(
+    () => seriesList.reduce((acc, s) => acc + s.parts.length, 0),
+    [seriesList],
+  );
+
+  const completedPartsCount = useMemo(() => {
+    let count = 0;
+    for (const s of seriesList) {
+      for (const p of s.parts) {
+        if (userProgress[p.id]?.completed) count++;
+      }
+    }
+    return count;
+  }, [seriesList, userProgress]);
+
+  const { overallListenedSeconds, overallTotalSeconds } = useMemo(() => {
+    let listened = 0;
+    let total = 0;
+    for (const s of seriesList) {
+      for (const p of s.parts) {
+        const isCurr = activePartId === p.id;
+        const saved = userProgress[p.id];
+        const dur = isCurr
+          ? liveDuration || saved?.duration || p.durationSeconds || 0
+          : saved?.duration || p.durationSeconds || 0;
+        const time = saved?.completed
+          ? dur
+          : isCurr
+            ? liveTime
+            : saved?.currentTime || 0;
+        total += dur;
+        listened += Math.min(time, dur);
+      }
+    }
+    return { overallListenedSeconds: listened, overallTotalSeconds: total };
+  }, [seriesList, userProgress, activePartId, liveTime, liveDuration]);
+
+  const overallPercentage =
+    overallTotalSeconds > 0
+      ? Math.min(100, (overallListenedSeconds / overallTotalSeconds) * 100)
+      : 0;
 
   // Load saved user & local progress on mount
   useEffect(() => {
@@ -113,7 +197,7 @@ export default function PalestrasPage() {
     }
   }, []);
 
-  // Sync with Firestore (same pattern as Reading Plan)
+  // Sync with Firestore
   useEffect(() => {
     if (!db) return;
 
@@ -150,7 +234,7 @@ export default function PalestrasPage() {
                   JSON.stringify(merged),
                 );
               } catch {
-                // ignore storage quota errors
+                // ignore
               }
               return merged;
             });
@@ -178,7 +262,7 @@ export default function PalestrasPage() {
   const persistProgress = useCallback(
     async (
       userId: UserId,
-      lectureId: string,
+      partId: string,
       currentTime: number,
       duration: number,
       forceCompleted?: boolean,
@@ -191,9 +275,7 @@ export default function PalestrasPage() {
       );
       const isNearEnd = safeDuration > 0 && safeTime >= safeDuration - 10;
       const completed =
-        forceCompleted !== undefined
-          ? forceCompleted
-          : isNearEnd || false;
+        forceCompleted !== undefined ? forceCompleted : isNearEnd || false;
 
       const entry: LectureProgress = {
         currentTime: safeTime,
@@ -207,7 +289,7 @@ export default function PalestrasPage() {
           ...prev,
           [userId]: {
             ...(prev[userId] || {}),
-            [lectureId]: entry,
+            [partId]: entry,
           },
         };
         try {
@@ -224,7 +306,7 @@ export default function PalestrasPage() {
         const docRef = doc(db, "progress", "audio");
         await updateDoc(
           docRef,
-          new FieldPath("lectures", userId, lectureId),
+          new FieldPath("lectures", userId, partId),
           entry,
         );
       } catch (error: unknown) {
@@ -236,7 +318,7 @@ export default function PalestrasPage() {
           const docRef = doc(db, "progress", "audio");
           await setDoc(
             docRef,
-            { lectures: { [userId]: { [lectureId]: entry } } },
+            { lectures: { [userId]: { [partId]: entry } } },
             { merge: true },
           );
         } else {
@@ -251,10 +333,10 @@ export default function PalestrasPage() {
   useEffect(() => {
     const flushNow = () => {
       const audio = audioRef.current;
-      if (!audio || !activeLectureId) return;
+      if (!audio || !activePartId) return;
       persistProgress(
         selectedUser,
-        activeLectureId,
+        activePartId,
         audio.currentTime,
         audio.duration || liveDuration,
       );
@@ -275,21 +357,21 @@ export default function PalestrasPage() {
       window.removeEventListener("beforeunload", flushNow);
       document.removeEventListener("visibilitychange", handleVisibility);
     };
-  }, [activeLectureId, selectedUser, liveDuration, persistProgress]);
+  }, [activePartId, selectedUser, liveDuration, persistProgress]);
 
   const handleUserChange = (newUser: UserId) => {
     const audio = audioRef.current;
-    if (audio && activeLectureId) {
+    if (audio && activePartId) {
       audio.pause();
       persistProgress(
         selectedUser,
-        activeLectureId,
+        activePartId,
         audio.currentTime,
         audio.duration || liveDuration,
       );
     }
     setIsPlaying(false);
-    setActiveLectureId(null);
+    setActivePartId(null);
     setLiveTime(0);
     setLiveDuration(0);
     setAudioErrorId(null);
@@ -301,43 +383,42 @@ export default function PalestrasPage() {
     }
   };
 
-  const handlePlayPause = (lecture: LectureItem) => {
+  const handlePlayPausePart = (seriesId: string, part: LecturePart) => {
     const audio = audioRef.current;
     if (!audio) return;
 
     setAudioErrorId(null);
 
-    // Toggle play/pause on the already loaded lecture
-    if (activeLectureId === lecture.id) {
+    if (activePartId === part.id) {
       if (isPlaying) {
         audio.pause();
         persistProgress(
           selectedUser,
-          lecture.id,
+          part.id,
           audio.currentTime,
           audio.duration || liveDuration,
         );
       } else {
         audio.playbackRate = playbackRate;
         audio.play().catch(() => {
-          setAudioErrorId(lecture.id);
+          setAudioErrorId(part.id);
         });
       }
       return;
     }
 
-    // Save previous lecture before switching
-    if (activeLectureId) {
+    // Save previous active part before switching
+    if (activePartId) {
       audio.pause();
       persistProgress(
         selectedUser,
-        activeLectureId,
+        activePartId,
         audio.currentTime,
         audio.duration || liveDuration,
       );
     }
 
-    const saved = userProgress[lecture.id];
+    const saved = userProgress[part.id];
     const startAt =
       saved && !saved.completed && saved.currentTime > 0
         ? saved.currentTime
@@ -347,25 +428,26 @@ export default function PalestrasPage() {
     shouldAutoPlayRef.current = true;
     setLiveTime(startAt);
     setLiveDuration(saved?.duration || 0);
-    setActiveLectureId(lecture.id);
+    setActivePartId(part.id);
+    setSelectedPartBySeries((prev) => ({ ...prev, [seriesId]: part.id }));
   };
 
-  // Load new audio src when activeLectureId changes
+  // Load new audio src when activePartId changes
   useEffect(() => {
     const audio = audioRef.current;
-    if (!audio || !activeLectureId) return;
+    if (!audio || !activePartId) return;
 
-    const lecture = lectures.find((l) => l.id === activeLectureId);
-    if (!lecture) return;
+    const found = partLookup.get(activePartId);
+    if (!found) return;
 
-    audio.src = lecture.audioUrl;
+    audio.src = found.part.audioUrl;
     audio.playbackRate = playbackRate;
     audio.load();
-  }, [activeLectureId, lectures]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [activePartId, partLookup]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleLoadedMetadata = () => {
     const audio = audioRef.current;
-    if (!audio || !activeLectureId) return;
+    if (!audio || !activePartId) return;
 
     const dur = audio.duration || 0;
     setLiveDuration(dur);
@@ -384,14 +466,14 @@ export default function PalestrasPage() {
     if (shouldAutoPlayRef.current) {
       shouldAutoPlayRef.current = false;
       audio.play().catch(() => {
-        setAudioErrorId(activeLectureId);
+        setAudioErrorId(activePartId);
       });
     }
   };
 
   const handleTimeUpdate = () => {
     const audio = audioRef.current;
-    if (!audio || !activeLectureId) return;
+    if (!audio || !activePartId) return;
 
     const current = audio.currentTime;
     const dur = audio.duration || liveDuration;
@@ -401,13 +483,13 @@ export default function PalestrasPage() {
     const now = Date.now();
     if (now - lastSavedAtRef.current >= 5000) {
       lastSavedAtRef.current = now;
-      persistProgress(selectedUser, activeLectureId, current, dur);
+      persistProgress(selectedUser, activePartId, current, dur);
     }
   };
 
   const handleSeek = (newTime: number) => {
     const audio = audioRef.current;
-    if (!audio || !activeLectureId) return;
+    if (!audio || !activePartId) return;
     const clamped = Math.max(
       0,
       liveDuration > 0 ? Math.min(newTime, liveDuration) : newTime,
@@ -416,7 +498,7 @@ export default function PalestrasPage() {
     setLiveTime(clamped);
     persistProgress(
       selectedUser,
-      activeLectureId,
+      activePartId,
       clamped,
       audio.duration || liveDuration,
     );
@@ -424,12 +506,13 @@ export default function PalestrasPage() {
 
   const handleSkip = (deltaSeconds: number) => {
     const audio = audioRef.current;
-    if (!audio || !activeLectureId) return;
+    if (!audio || !activePartId) return;
     handleSeek(audio.currentTime + deltaSeconds);
   };
 
   const cyclePlaybackRate = () => {
-    const nextIdx = (PLAYBACK_RATES.indexOf(playbackRate) + 1) % PLAYBACK_RATES.length;
+    const nextIdx =
+      (PLAYBACK_RATES.indexOf(playbackRate) + 1) % PLAYBACK_RATES.length;
     const nextRate = PLAYBACK_RATES[nextIdx];
     setPlaybackRate(nextRate);
     if (audioRef.current) {
@@ -437,25 +520,24 @@ export default function PalestrasPage() {
     }
   };
 
-  const handleResetLecture = (lectureId: string) => {
+  const handleResetPart = (partId: string) => {
     const audio = audioRef.current;
-    if (activeLectureId === lectureId && audio) {
+    if (activePartId === partId && audio) {
       audio.pause();
       audio.currentTime = 0;
       setIsPlaying(false);
       setLiveTime(0);
     }
-    const existingDuration = userProgress[lectureId]?.duration || 0;
-    persistProgress(selectedUser, lectureId, 0, existingDuration, false);
+    const existingDuration = userProgress[partId]?.duration || 0;
+    persistProgress(selectedUser, partId, 0, existingDuration, false);
   };
 
-  const completedCount = lectures.filter(
-    (l) => userProgress[l.id]?.completed,
-  ).length;
-  const activeLecture = lectures.find((l) => l.id === activeLectureId) || null;
+  const activeEntry = activePartId ? partLookup.get(activePartId) : null;
+  const miniDuration =
+    liveDuration || activeEntry?.part.durationSeconds || 0;
 
   return (
-    <div className="min-h-screen bg-neutral-50 text-neutral-900 pb-32">
+    <div className="min-h-screen bg-neutral-50 text-neutral-900 pb-36">
       {/* Shared hidden audio element */}
       <audio
         ref={audioRef}
@@ -465,10 +547,10 @@ export default function PalestrasPage() {
         onPlay={() => setIsPlaying(true)}
         onPause={() => {
           setIsPlaying(false);
-          if (audioRef.current && activeLectureId) {
+          if (audioRef.current && activePartId) {
             persistProgress(
               selectedUser,
-              activeLectureId,
+              activePartId,
               audioRef.current.currentTime,
               audioRef.current.duration || liveDuration,
             );
@@ -476,38 +558,38 @@ export default function PalestrasPage() {
         }}
         onEnded={() => {
           setIsPlaying(false);
-          if (audioRef.current && activeLectureId) {
+          if (audioRef.current && activePartId) {
             const dur = audioRef.current.duration || liveDuration;
             setLiveTime(dur);
-            persistProgress(selectedUser, activeLectureId, dur, dur, true);
+            persistProgress(selectedUser, activePartId, dur, dur, true);
           }
         }}
         onError={() => {
           setIsPlaying(false);
-          if (activeLectureId) {
-            setAudioErrorId(activeLectureId);
+          if (activePartId) {
+            setAudioErrorId(activePartId);
           }
         }}
       />
 
       {/* Sticky Header */}
-      <header className="sticky top-0 z-20 bg-white/95 backdrop-blur-sm shadow-sm border-b border-neutral-200 px-4 py-4 sm:px-6 lg:px-8">
-        <div className="max-w-4xl mx-auto space-y-4">
-          <div className="flex flex-wrap justify-between items-center gap-3">
-            <h1 className="text-xl font-bold text-neutral-800 flex gap-3 items-center">
-              <Image src="/logo.png" alt="Logo" width={32} height={32} />
-              <span>Palestras em Áudio</span>
+      <header className="sticky top-0 z-20 bg-white/95 backdrop-blur-sm shadow-sm border-b border-neutral-200 px-4 py-3.5 sm:px-6 lg:px-8">
+        <div className="max-w-4xl mx-auto space-y-3">
+          <div className="flex flex-wrap justify-between items-center gap-2.5">
+            <h1 className="text-lg sm:text-xl font-bold text-neutral-800 flex gap-2.5 items-center">
+              <Image src="/logo.png" alt="Logo" width={28} height={28} />
+              <span>Palestras</span>
             </h1>
 
             <NavTabs />
           </div>
 
-          {/* Simple User Combo Box + User Summary */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
-            <div className="flex items-center gap-2.5">
+          {/* Simple User Combo Box + Overall Progress Bar */}
+          <div className="flex items-center justify-between gap-3 sm:gap-5">
+            <div className="flex items-center gap-2 shrink-0">
               <label
                 htmlFor="user-select"
-                className="text-sm font-medium text-neutral-600 shrink-0"
+                className="text-xs sm:text-sm font-medium text-neutral-500 shrink-0 hidden sm:inline"
               >
                 Ouvinte:
               </label>
@@ -519,7 +601,8 @@ export default function PalestrasPage() {
                   id="user-select"
                   value={selectedUser}
                   onChange={(e) => handleUserChange(e.target.value as UserId)}
-                  className={`pl-8 pr-8 py-2 text-sm font-semibold rounded-xl border bg-white text-neutral-800 shadow-xs focus:outline-none focus:ring-2 transition-all cursor-pointer ${currentUserObj.ringClass}`}
+                  aria-label="Selecionar ouvinte"
+                  className={`pl-8 pr-7 py-1.5 text-sm font-semibold rounded-xl border bg-white text-neutral-800 shadow-xs focus:outline-none focus:ring-2 transition-all cursor-pointer ${currentUserObj.ringClass}`}
                 >
                   {APP_USERS.map((user) => (
                     <option key={user.id} value={user.id}>
@@ -530,172 +613,292 @@ export default function PalestrasPage() {
               </div>
             </div>
 
-            <div className="flex items-center gap-3 text-xs font-medium">
-              <span
-                className={`px-2.5 py-1 rounded-lg border ${currentUserObj.badgeClass}`}
+            <div className="flex-1 min-w-0">
+              <div
+                className={`flex justify-between items-center text-[11px] sm:text-xs font-semibold mb-1 tabular-nums ${currentUserObj.textClass}`}
               >
-                {completedCount} de {lectures.length} concluídas
-              </span>
+                <span className="truncate">Progresso geral</span>
+                <span className="shrink-0 ml-2">
+                  {completedPartsCount}/{totalPartsCount} (
+                  {overallPercentage.toFixed(1)}%)
+                </span>
+              </div>
+              <div className="h-2 w-full bg-neutral-100 rounded-full overflow-hidden">
+                <div
+                  className={`h-full transition-all duration-500 ease-out ${currentUserObj.bgClass}`}
+                  style={{ width: `${overallPercentage}%` }}
+                />
+              </div>
             </div>
           </div>
         </div>
       </header>
 
-      {/* Main Content: Lecture Cards */}
-      <main className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 mt-6">
+      {/* Main Content */}
+      <main className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 mt-4">
+        {/* Horizontal Scrollable Category Pills (Mobile-First) */}
+        <div className="flex items-center gap-2 overflow-x-auto pb-2 mb-4 -mx-4 px-4 sm:mx-0 sm:px-0">
+          {categories.map((cat) => {
+            const isSelected = selectedCategory === cat;
+            const count =
+              cat === "Todas"
+                ? seriesList.length
+                : seriesList.filter((s) => s.category === cat).length;
+
+            return (
+              <button
+                key={cat}
+                onClick={() => setSelectedCategory(cat)}
+                className={`shrink-0 px-3.5 py-2 rounded-full text-xs sm:text-sm font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${
+                  isSelected
+                    ? "bg-neutral-900 text-white shadow-xs"
+                    : "bg-white text-neutral-600 border border-neutral-200 hover:bg-neutral-100"
+                }`}
+              >
+                <span>{cat}</span>
+                <span
+                  className={`text-[11px] px-1.5 py-0.2 rounded-full ${
+                    isSelected
+                      ? "bg-white/20 text-white"
+                      : "bg-neutral-100 text-neutral-500"
+                  }`}
+                >
+                  {count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
         {!hydrated ? (
           <div className="py-12 text-center text-sm text-neutral-500">
             Carregando palestras...
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            {lectures.map((lecture) => {
-              const isCurrent = activeLectureId === lecture.id;
-              const saved = userProgress[lecture.id];
-              const displayTime = isCurrent ? liveTime : saved?.currentTime || 0;
-              const displayDuration = isCurrent
-                ? liveDuration || saved?.duration || 0
-                : saved?.duration || 0;
-              const isCompleted = saved?.completed || false;
-              const percentage =
-                displayDuration > 0
-                  ? Math.min(100, (displayTime / displayDuration) * 100)
-                  : isCompleted
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5 items-start">
+            {filteredSeries.map((series) => {
+              const isMultiPart = series.parts.length > 1;
+              const completedInSeries = series.parts.filter(
+                (p) => userProgress[p.id]?.completed,
+              ).length;
+              const isSeriesCompleted =
+                completedInSeries === series.parts.length;
+              const hasActivePartInSeries = series.parts.some(
+                (p) => p.id === activePartId,
+              );
+
+              // Pick selected part: active part -> user combo selection -> first incomplete part -> first part
+              const activePartInSeries = series.parts.find(
+                (p) => p.id === activePartId,
+              );
+              const explicitSelectedId = selectedPartBySeries[series.id];
+              const selectedPart =
+                activePartInSeries ||
+                series.parts.find((p) => p.id === explicitSelectedId) ||
+                series.parts.find((p) => !userProgress[p.id]?.completed) ||
+                series.parts[0];
+
+              const selectedSaved = userProgress[selectedPart.id];
+              const selectedIsCurrent = activePartId === selectedPart.id;
+              const selectedTime = selectedIsCurrent
+                ? liveTime
+                : selectedSaved?.currentTime || 0;
+              const selectedDuration = selectedIsCurrent
+                ? liveDuration ||
+                  selectedSaved?.duration ||
+                  selectedPart.durationSeconds ||
+                  0
+                : selectedSaved?.duration || selectedPart.durationSeconds || 0;
+              const selectedCompleted = selectedSaved?.completed || false;
+              const selectedPct =
+                selectedDuration > 0
+                  ? Math.min(100, (selectedTime / selectedDuration) * 100)
+                  : selectedCompleted
                     ? 100
                     : 0;
-              const hasImageError = brokenImages[lecture.id];
-              const hasAudioError = audioErrorId === lecture.id;
+
+              // Series overall progress percentage
+              const seriesPct =
+                series.parts.reduce((acc, part) => {
+                  const isCurr = activePartId === part.id;
+                  const saved = userProgress[part.id];
+                  if (saved?.completed) return acc + 100;
+                  const t = isCurr ? liveTime : saved?.currentTime || 0;
+                  const d = isCurr
+                    ? liveDuration || saved?.duration || 0
+                    : saved?.duration || 0;
+                  if (d > 0) return acc + Math.min(100, (t / d) * 100);
+                  return acc;
+                }, 0) / series.parts.length;
+
+              const hasImageError = brokenImages[series.id];
 
               return (
                 <article
-                  key={lecture.id}
+                  key={series.id}
                   className={`bg-white rounded-2xl shadow-sm border overflow-hidden flex flex-col transition-all ${
-                    isCurrent
+                    hasActivePartInSeries
                       ? "border-neutral-400 ring-1 ring-neutral-300"
-                      : "border-neutral-200 hover:border-neutral-300"
+                      : "border-neutral-200"
                   }`}
                 >
                   {/* Cover Photo */}
                   <div className="relative aspect-video w-full bg-neutral-100 overflow-hidden">
-                    {lecture.imageUrl && !hasImageError ? (
+                    {series.imageUrl && !hasImageError ? (
                       <Image
-                        src={lecture.imageUrl}
-                        alt={lecture.title}
+                        src={series.imageUrl}
+                        alt={series.title}
                         fill
                         unoptimized
                         className="object-cover"
                         onError={() =>
                           setBrokenImages((prev) => ({
                             ...prev,
-                            [lecture.id]: true,
+                            [series.id]: true,
                           }))
                         }
                       />
                     ) : (
                       <div className="w-full h-full bg-gradient-to-br from-neutral-800 via-neutral-700 to-neutral-900 flex flex-col items-center justify-center text-neutral-300 gap-2 p-4">
-                        <Headphones size={36} className="opacity-80" />
+                        <Headphones size={34} className="opacity-80" />
                         <span className="text-xs font-medium opacity-75 text-center">
-                          {lecture.title}
+                          {series.title}
                         </span>
                       </div>
                     )}
 
-                    {/* Status Badge */}
-                    <div className="absolute top-3 right-3">
-                      {isCompleted ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-600/95 text-white shadow-sm backdrop-blur-xs">
-                          <CheckCircle2 size={13} />
+                    {/* Category Badge (Top-Left) */}
+                    <div className="absolute top-2.5 left-2.5">
+                      <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold bg-neutral-900/75 text-white backdrop-blur-xs shadow-xs">
+                        {series.category}
+                      </span>
+                    </div>
+
+                    {/* Completion / Parts Badge (Top-Right) */}
+                    <div className="absolute top-2.5 right-2.5">
+                      {isSeriesCompleted ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-600/95 text-white shadow-xs backdrop-blur-xs">
+                          <CheckCircle2 size={12} />
                           Concluída
                         </span>
-                      ) : displayTime > 0 ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-neutral-900/80 text-white shadow-sm backdrop-blur-xs">
-                          {percentage > 0
-                            ? `${Math.round(percentage)}%`
-                            : formatTime(displayTime)}
+                      ) : isMultiPart ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-white/90 text-neutral-800 shadow-xs backdrop-blur-xs">
+                          <Layers size={12} />
+                          {completedInSeries}/{series.parts.length} partes
+                        </span>
+                      ) : selectedTime > 0 ? (
+                        <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold bg-neutral-900/80 text-white shadow-xs backdrop-blur-xs">
+                          {Math.round(seriesPct)}%
                         </span>
                       ) : null}
                     </div>
                   </div>
 
                   {/* Card Body */}
-                  <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between gap-4">
-                    <div>
-                      {lecture.speaker && (
-                        <p className="text-xs font-semibold uppercase tracking-wider text-neutral-400 mb-1">
-                          {lecture.speaker}
-                        </p>
-                      )}
-                      <h2 className="text-lg font-bold text-neutral-800 leading-snug">
-                        {lecture.title}
-                      </h2>
-                      {lecture.description && (
-                        <p className="text-sm text-neutral-500 mt-1.5 line-clamp-2">
-                          {lecture.description}
-                        </p>
-                      )}
-                    </div>
+                  <div className="p-4 flex flex-col gap-3">
+                    <h2 className="text-base sm:text-lg font-bold text-neutral-800 leading-snug">
+                      {series.title}
+                    </h2>
 
-                    {/* Progress & Controls */}
-                    <div className="space-y-3">
-                      {/* Progress bar / seek slider */}
-                      <div>
-                        {isCurrent && displayDuration > 0 ? (
-                          <input
-                            type="range"
-                            min={0}
-                            max={displayDuration}
-                            value={displayTime}
-                            onChange={(e) =>
-                              handleSeek(Number(e.target.value))
+                    {/* Full-width Part Selector Combo (when multi-part) */}
+                    {isMultiPart && (
+                      <select
+                        aria-label={`Selecionar parte de ${series.title}`}
+                        value={selectedPart.id}
+                        onChange={(e) => {
+                          const newPartId = e.target.value;
+                          setSelectedPartBySeries((prev) => ({
+                            ...prev,
+                            [series.id]: newPartId,
+                          }));
+                          // If this series is currently playing another part, switch playback to the chosen part
+                          if (hasActivePartInSeries && newPartId !== activePartId) {
+                            const chosen = series.parts.find(
+                              (p) => p.id === newPartId,
+                            );
+                            if (chosen) {
+                              handlePlayPausePart(series.id, chosen);
                             }
-                            aria-label={`Progresso de ${lecture.title}`}
-                            className="w-full h-2 bg-neutral-200 rounded-lg appearance-none cursor-pointer accent-neutral-800"
-                          />
-                        ) : (
-                          <div className="h-2 w-full bg-neutral-100 rounded-full overflow-hidden">
-                            <div
-                              className={`h-full transition-all duration-300 ${
-                                isCompleted
-                                  ? "bg-emerald-500"
-                                  : currentUserObj.bgClass
-                              }`}
-                              style={{ width: `${percentage}%` }}
-                            />
-                          </div>
-                        )}
+                          }
+                        }}
+                        className="w-full min-h-[42px] px-3 py-2 text-sm font-semibold rounded-xl border border-neutral-200 bg-neutral-50 text-neutral-800 focus:outline-none focus:ring-2 focus:ring-neutral-400 cursor-pointer"
+                      >
+                        {series.parts.map((part) => {
+                          const pSaved = userProgress[part.id];
+                          const pDur =
+                            pSaved?.duration || part.durationSeconds || 0;
+                          const minLabel = formatMinutesLabel(pDur);
+                          return (
+                            <option key={part.id} value={part.id}>
+                              {part.title}
+                              {minLabel ? ` (${minLabel})` : ""}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    )}
 
-                        <div className="flex justify-between items-center text-xs font-medium text-neutral-500 mt-1.5 tabular-nums">
-                          <span>{formatTime(displayTime)}</span>
-                          <span>
-                            {displayDuration > 0
-                              ? formatTime(displayDuration)
-                              : lecture.durationEstimate || "--:--"}
-                          </span>
+                    {/* Selected Part Progress & Controls */}
+                    <div className="space-y-2.5">
+                      {selectedIsCurrent && liveDuration > 0 ? (
+                        <input
+                          type="range"
+                          min={0}
+                          max={liveDuration}
+                          value={liveTime}
+                          onChange={(e) => handleSeek(Number(e.target.value))}
+                          aria-label={`Progresso de ${series.title} - ${selectedPart.title}`}
+                          className="w-full h-2 bg-neutral-200 rounded-lg appearance-none cursor-pointer accent-neutral-800"
+                        />
+                      ) : (
+                        <div className="h-1.5 w-full bg-neutral-100 rounded-full overflow-hidden">
+                          <div
+                            className={`h-full transition-all duration-300 ${
+                              selectedCompleted
+                                ? "bg-emerald-500"
+                                : currentUserObj.bgClass
+                            }`}
+                            style={{ width: `${selectedPct}%` }}
+                          />
                         </div>
+                      )}
+
+                      <div className="flex justify-between items-center text-xs font-medium text-neutral-500 tabular-nums">
+                        <span>{formatTime(selectedTime)}</span>
+                        <span>
+                          {selectedDuration > 0
+                            ? `${formatTime(selectedDuration)} (${formatMinutesLabel(selectedDuration)})`
+                            : "--:--"}
+                        </span>
                       </div>
 
-                      {hasAudioError && (
+                      {audioErrorId === selectedPart.id && (
                         <div className="flex items-start gap-2 text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl p-2.5">
-                          <AlertCircle size={15} className="shrink-0 mt-0.5" />
+                          <AlertCircle
+                            size={15}
+                            className="shrink-0 mt-0.5"
+                          />
                           <span>
-                            Áudio não encontrado em{" "}
-                            <code className="font-mono">{lecture.audioUrl}</code>
-                            .
+                            Áudio não encontrado:{" "}
+                            <code className="font-mono">
+                              {selectedPart.audioUrl}
+                            </code>
                           </span>
                         </div>
                       )}
 
-                      {/* Action Buttons */}
-                      <div className="flex items-center justify-between gap-2 pt-1">
+                      <div className="flex items-center gap-2">
                         <button
-                          onClick={() => handlePlayPause(lecture)}
-                          className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-sm font-semibold transition-all cursor-pointer ${
-                            isCurrent && isPlaying
+                          onClick={() =>
+                            handlePlayPausePart(series.id, selectedPart)
+                          }
+                          className={`flex-1 min-h-[44px] flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-sm font-semibold transition-all cursor-pointer ${
+                            selectedIsCurrent && isPlaying
                               ? "bg-neutral-900 text-white hover:bg-neutral-800"
                               : "bg-neutral-100 text-neutral-800 hover:bg-neutral-200"
                           }`}
                         >
-                          {isCurrent && isPlaying ? (
+                          {selectedIsCurrent && isPlaying ? (
                             <>
                               <Pause size={16} />
                               <span>Pausar</span>
@@ -704,7 +907,7 @@ export default function PalestrasPage() {
                             <>
                               <Play size={16} />
                               <span>
-                                {displayTime > 0 && !isCompleted
+                                {selectedTime > 0 && !selectedCompleted
                                   ? "Continuar"
                                   : "Ouvir"}
                               </span>
@@ -712,41 +915,16 @@ export default function PalestrasPage() {
                           )}
                         </button>
 
-                        {isCurrent && (
-                          <>
+                        {(selectedTime > 0 || selectedCompleted) &&
+                          !selectedIsCurrent && (
                             <button
-                              onClick={() => handleSkip(-15)}
-                              title="Voltar 15 segundos"
-                              className="p-2.5 rounded-xl bg-neutral-100 text-neutral-700 hover:bg-neutral-200 transition-colors cursor-pointer"
+                              onClick={() => handleResetPart(selectedPart.id)}
+                              title="Reiniciar progresso"
+                              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-neutral-100 text-neutral-500 hover:text-neutral-800 hover:bg-neutral-200 transition-colors cursor-pointer"
                             >
-                              <RotateCcw size={16} />
+                              <RefreshCw size={16} />
                             </button>
-                            <button
-                              onClick={() => handleSkip(30)}
-                              title="Avançar 30 segundos"
-                              className="p-2.5 rounded-xl bg-neutral-100 text-neutral-700 hover:bg-neutral-200 transition-colors cursor-pointer"
-                            >
-                              <RotateCw size={16} />
-                            </button>
-                            <button
-                              onClick={cyclePlaybackRate}
-                              title="Velocidade de reprodução"
-                              className="px-2.5 py-2.5 rounded-xl bg-neutral-100 text-neutral-700 hover:bg-neutral-200 text-xs font-bold transition-colors cursor-pointer min-w-[44px]"
-                            >
-                              {playbackRate}x
-                            </button>
-                          </>
-                        )}
-
-                        {(displayTime > 0 || isCompleted) && !isCurrent && (
-                          <button
-                            onClick={() => handleResetLecture(lecture.id)}
-                            title="Reiniciar progresso desta palestra"
-                            className="p-2.5 rounded-xl bg-neutral-100 text-neutral-500 hover:text-neutral-800 hover:bg-neutral-200 transition-colors cursor-pointer"
-                          >
-                            <RefreshCw size={16} />
-                          </button>
-                        )}
+                          )}
                       </div>
                     </div>
                   </div>
@@ -757,49 +935,69 @@ export default function PalestrasPage() {
         )}
       </main>
 
-      {/* Sticky Mini-Player when an audio is active */}
-      {activeLecture && (
-        <div className="fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-neutral-200 shadow-lg px-4 py-3 sm:px-6">
-          <div className="max-w-4xl mx-auto flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-10 h-10 rounded-lg bg-neutral-800 text-white flex items-center justify-center shrink-0">
-                <Volume2 size={18} />
-              </div>
-              <div className="min-w-0">
-                <p className="text-sm font-bold text-neutral-800 truncate">
-                  {activeLecture.title}
-                </p>
-                <p className="text-xs text-neutral-500 tabular-nums">
-                  {currentUserObj.name} • {formatTime(liveTime)} /{" "}
-                  {liveDuration > 0
-                    ? formatTime(liveDuration)
-                    : activeLecture.durationEstimate || "--:--"}
-                </p>
-              </div>
-            </div>
+      {/* Mobile-Friendly Sticky Bottom Mini-Player */}
+      {activeEntry && (
+        <div className="fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-neutral-200 shadow-lg">
+          <div className="max-w-4xl mx-auto px-4 pt-2 pb-2.5 sm:px-6 space-y-2">
+            {/* Interactive Seek Bar */}
+            {miniDuration > 0 && (
+              <input
+                type="range"
+                min={0}
+                max={miniDuration}
+                value={Math.min(liveTime, miniDuration)}
+                onChange={(e) => handleSeek(Number(e.target.value))}
+                aria-label={`Avançar ou recuar ${activeEntry.series.title}`}
+                className="w-full h-2 bg-neutral-200 rounded-lg appearance-none cursor-pointer accent-neutral-900 block"
+              />
+            )}
 
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                onClick={() => handleSkip(-15)}
-                title="Voltar 15s"
-                className="p-2 rounded-full bg-neutral-100 text-neutral-700 hover:bg-neutral-200 cursor-pointer"
-              >
-                <RotateCcw size={16} />
-              </button>
-              <button
-                onClick={() => handlePlayPause(activeLecture)}
-                className="w-10 h-10 rounded-full bg-neutral-900 text-white flex items-center justify-center hover:bg-neutral-800 cursor-pointer"
-                aria-label={isPlaying ? "Pausar" : "Reproduzir"}
-              >
-                {isPlaying ? <Pause size={18} /> : <Play size={18} />}
-              </button>
-              <button
-                onClick={() => handleSkip(30)}
-                title="Avançar 30s"
-                className="p-2 rounded-full bg-neutral-100 text-neutral-700 hover:bg-neutral-200 cursor-pointer"
-              >
-                <RotateCw size={16} />
-              </button>
+            <div className="flex items-center justify-between gap-2.5">
+              <div className="min-w-0 flex-1">
+                <p className="text-xs sm:text-sm font-bold text-neutral-800 truncate">
+                  {activeEntry.series.title}
+                  {activeEntry.series.parts.length > 1
+                    ? ` • ${activeEntry.part.title}`
+                    : ""}
+                </p>
+                <p className="text-[11px] sm:text-xs text-neutral-500 tabular-nums">
+                  {currentUserObj.name} • {formatTime(liveTime)} /{" "}
+                  {miniDuration > 0 ? formatTime(miniDuration) : "--:--"}
+                </p>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  onClick={cyclePlaybackRate}
+                  title="Velocidade de reprodução"
+                  className="px-2 py-2 rounded-full bg-neutral-100 text-neutral-700 hover:bg-neutral-200 text-xs font-bold cursor-pointer min-w-[38px]"
+                >
+                  {playbackRate}x
+                </button>
+                <button
+                  onClick={() => handleSkip(-15)}
+                  title="Voltar 15s"
+                  className="p-2.5 rounded-full bg-neutral-100 text-neutral-700 hover:bg-neutral-200 cursor-pointer"
+                >
+                  <RotateCcw size={16} />
+                </button>
+                <button
+                  onClick={() =>
+                    handlePlayPausePart(activeEntry.series.id, activeEntry.part)
+                  }
+                  className="w-11 h-11 rounded-full bg-neutral-900 text-white flex items-center justify-center hover:bg-neutral-800 cursor-pointer shadow-sm"
+                  aria-label={isPlaying ? "Pausar" : "Reproduzir"}
+                >
+                  {isPlaying ? <Pause size={18} /> : <Play size={18} />}
+                </button>
+                <button
+                  onClick={() => handleSkip(30)}
+                  title="Avançar 30s"
+                  className="p-2.5 rounded-full bg-neutral-100 text-neutral-700 hover:bg-neutral-200 cursor-pointer"
+                >
+                  <RotateCw size={16} />
+                </button>
+              </div>
             </div>
           </div>
         </div>
